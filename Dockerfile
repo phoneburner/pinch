@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
-ARG PHP_VERSION=8.5.12
-ARG PHP_SHA256=08bc2eba2a588654ade1357174aa646b761556c862dda0678345ee29ed481209
+ARG PHP_VERSION=8.5.13
+ARG PHP_SHA256=607602acaf0c3061818e9916ec44a058e8b3d43959a83862b9cd3ec7bf5b785f
 
 ##------------------------------------------------------------------------------
 # Caddy Webserver Build Stages
@@ -124,17 +124,17 @@ ENV PHP_CFLAGS="-fstack-protector-strong -fpic -fpie -O2 -D_LARGEFILE_SOURCE -D_
 ENV PHP_CPPFLAGS="-fstack-protector-strong -fpic -fpie -O2 -D_LARGEFILE_SOURCE -D_FILE_OFFSET_BITS=64"
 ENV PHP_LDFLAGS="-Wl,-O1 -pie"
 ENV PATH="/app/bin:/app/vendor/bin:/app/build/composer/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
-COPY --link --chmod=755 <<-'EOF' /usr/local/bin/docker-php-entrypoint
-#!/bin/sh
-set -e
-
-# first arg is `-f` or `--some-option`
-if [ "${1#-}" != "$1" ]; then
-	set -- php-fpm "$@"
-fi
-
-exec "$@"
-EOF
+# The official image's helper scripts, pinned to a docker-library/php commit and
+# checked by hash. Downstream images still call them (dialer-api runs
+# docker-php-ext-enable), so they ship even though PHP is no longer built from that
+# image. docker-php-ext-install of a bundled extension needs /usr/src/php.tar.xz,
+# which is not shipped, as it was not before.
+ARG DOCKER_LIBRARY_PHP_SCRIPTS=https://raw.githubusercontent.com/docker-library/php/9ab2e4b37addffaa10f06d9e5f54f7bd1f5ef18f/8.5/trixie/fpm
+ADD --link --chmod=755 --checksum=sha256:eeda8bf8df95a81bcfd9019259fd6e26f4b94cb26ad2d83c2051d73b20df5627 ${DOCKER_LIBRARY_PHP_SCRIPTS}/docker-php-entrypoint /usr/local/bin/docker-php-entrypoint
+ADD --link --chmod=755 --checksum=sha256:2464740142f245e2ff4539b9773fc37b7637407ba569da9d1961f91a13623edd ${DOCKER_LIBRARY_PHP_SCRIPTS}/docker-php-ext-configure /usr/local/bin/docker-php-ext-configure
+ADD --link --chmod=755 --checksum=sha256:861e94e4199f770f433cf5b3dca26fecb14401170a1140c41b79f9c9713cdc7f ${DOCKER_LIBRARY_PHP_SCRIPTS}/docker-php-ext-enable /usr/local/bin/docker-php-ext-enable
+ADD --link --chmod=755 --checksum=sha256:3486e85b6a1626f63a6b22254b940b6158515cdcb7fb29ec62e805e46330c51d ${DOCKER_LIBRARY_PHP_SCRIPTS}/docker-php-ext-install /usr/local/bin/docker-php-ext-install
+ADD --link --chmod=755 --checksum=sha256:35db863f9c436fd8d04c25262a9fc5c78daa0d79efd1a606f23bbc4e2980c736 ${DOCKER_LIBRARY_PHP_SCRIPTS}/docker-php-source /usr/local/bin/docker-php-source
 RUN --mount=type=bind,from=build-apt-list,source=/var/lib/apt,target=/var/lib/apt,rw \
     --mount=type=cache,target=/var/cache/apt,sharing=locked <<-EOF
   set -eux;
