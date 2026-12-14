@@ -224,7 +224,7 @@ lint phpcbf phpcs phpstan rector rector-dry-run: $(BUILD_STAMP)
 
 .PHONY: phpunit phpunit-coverage test behat paratest paratest-coverage
 phpunit phpunit-coverage test behat paratest paratest-coverage: $(BUILD_STAMP)
-	docker compose --progress=quiet up --detach
+	docker compose --progress=quiet up --detach --wait --wait-timeout=120
 	docker compose run --rm --user=$$(id -u):$$(id -g) -e XDEBUG_MODE=off php composer run-script "$(CI_PREFIX)$@"
 
 .NOTPARALLEL: ci

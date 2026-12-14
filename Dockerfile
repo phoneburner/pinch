@@ -198,9 +198,8 @@ RUN --mount=type=bind,rw,from=build-php,source=/usr/bin,target=/usr/bin \
   find /usr/local -type f -executable -exec ldd '{}' '; ' | awk '/=>/ { so = $(NF-1); if (index(so, "/usr/local/") == 1) { next }; gsub("^/(usr/)?", "", so); printf "*%s\n", so }' | sort -u | xargs -rt dpkg-query --search | awk 'sub(":$", "", $1) { print $1 }' | sort -u | xargs -r apt-mark manual ;
   php --version
 
-  # Note: Must target the "latest" branch until a new release is made (see https://github.com/php/pie/issues/445)
   # For Xdebug, install but do not enable it, allowing same base image for production and development
-  pie install -j$(nproc) php-amqp/php-amqp:dev-latest;
+  pie install -j$(nproc) php-amqp/php-amqp:^2.3;
   pie install -j$(nproc) igbinary/igbinary:^3.2.17@beta
   pie install -j$(nproc) phpredis/phpredis
   pie install -j$(nproc) xdebug/xdebug --skip-enable-extension;
