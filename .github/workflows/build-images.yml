@@ -1,6 +1,11 @@
 name: "Build and Push Docker Images"
 
 on:
+  # Weekly rebuild so pinch-php/pinch-web pick up Debian/Alpine security
+  # updates even when nothing in this repo changes. Scheduled runs have no
+  # inputs, so the ref falls back to main (see REF below).
+  schedule:
+    - cron: "17 6 * * 1"
   workflow_dispatch:
     inputs:
       ref:
@@ -39,12 +44,12 @@ jobs:
       - name: Checkout Code
         uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.ref }}
+          ref: ${{ inputs.ref || 'main' }}
 
       - name: Determine image tags
         id: tags
         run: |
-          REF="${{ inputs.ref }}"
+          REF="${{ inputs.ref || 'main' }}"
 
           # Use provided docker_tag or derive from ref
           if [ -n "${{ inputs.docker_tag }}" ]; then
@@ -137,6 +142,10 @@ jobs:
             ${{ steps.tags.outputs.include_latest == 'true' && format('ghcr.io/{0}-{1}:latest', github.repository, matrix.image.target) || '' }}${{ steps.tags.outputs.semver_tags }}
           cache-from: type=gha,scope=${{ github.repository }}-${{ matrix.image.target }}
           cache-to: type=gha,scope=${{ github.repository }}-${{ matrix.image.target }},mode=max
+          # build-apt-list only runs `apt-get update`; served from the GHA cache it
+          # ships the package lists from the first build forever, so
+          # `apt-get upgrade` installs nothing new. Always rebuild it.
+          no-cache-filters: build-apt-list
           pull: true
           push: true
 
@@ -144,7 +153,7 @@ jobs:
         run: |
           echo "## 🐳 Docker Image Built and Pushed - pinch-${{ matrix.image.target }}" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
-          echo "**Reference:** \`${{ inputs.ref }}\`" >> $GITHUB_STEP_SUMMARY
+          echo "**Reference:** \`${{ inputs.ref || 'main' }}\`" >> $GITHUB_STEP_SUMMARY
           echo "**Docker Tag:** \`${{ steps.tags.outputs.docker_tag }}\`" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
           echo "### Image:" >> $GITHUB_STEP_SUMMARY
