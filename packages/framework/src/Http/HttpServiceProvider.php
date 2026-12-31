@@ -180,7 +180,12 @@ final class HttpServiceProvider implements DeferrableServiceProvider
         $app->set(ErrorRequestHandler::class, NewInstanceServiceFactory::singleton());
         $app->set(FastRouteResultFactory::class, NewInstanceServiceFactory::singleton());
         $app->set(StaticFileRequestHandler::class, NewInstanceServiceFactory::singleton());
-        $app->set(RequestFactory::class, NewInstanceServiceFactory::singleton());
+        $app->set(
+            RequestFactory::class,
+            static fn(App $app): RequestFactory => new RequestFactory(
+                $app->get(HttpConfigStruct::class)->trusted_proxies,
+            ),
+        );
         $app->set(StreamFactory::class, NewInstanceServiceFactory::singleton());
 
         $app->set(
@@ -299,6 +304,7 @@ final class HttpServiceProvider implements DeferrableServiceProvider
 
         $app->ghost(CookieEncrypter::class, static fn(CookieEncrypter $ghost): null => $ghost->__construct(
             $app->get(Natrium::class),
+            $app->get(HttpConfigStruct::class)->unencrypted_cookie_names,
         ));
 
         $app->set(CookieJar::class, NewInstanceServiceFactory::singleton());

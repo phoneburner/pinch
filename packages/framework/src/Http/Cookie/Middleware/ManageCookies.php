@@ -18,8 +18,9 @@ use Psr\Http\Server\RequestHandlerInterface;
  * PSR-7 Friendly Cookie Handling Middleware
  *
  * Does two things related to managing HTTP cookies:
- * 1) Decrypts any encrypted cookies attached to the request in the cookie-params
- *    Cookies that are not encrypted are left as-is.
+ * 1) Decrypts incoming cookies attached to the request in cookie-params.
+ *    Only explicitly allowlisted unencrypted cookies pass through unencrypted;
+ *    any non-allowlisted cookie that fails decryption is stripped and expired.
  * 2) Attaches any cookies queued up in the CookieJar while processing the request
  *    to the response, encrypting the value where configured.
  */
@@ -57,14 +58,17 @@ class ManageCookies implements MiddlewareInterface
 
         $cookies = [];
         foreach ($request->getCookieParams() as $name => $value) {
-            $value = $this->cookie_encrypter->decrypt($name, $value);
+            $cookie_name = (string)$name;
+            $decrypted = \is_string($value)
+                ? $this->cookie_encrypter->decrypt($cookie_name, $value)
+                : null;
             // If decryption failed, unset the cookie and do not include it in the request
-            if ($value === null) {
-                $this->cookie_jar->remove($name);
+            if ($decrypted === null) {
+                $this->cookie_jar->remove($cookie_name);
                 continue;
             }
 
-            $cookies[$name] = $value;
+            $cookies[$cookie_name] = $decrypted;
         }
 
         return $request->withCookieParams($cookies);

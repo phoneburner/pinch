@@ -165,4 +165,31 @@ final class RequestFactoryTest extends TestCase
             $_SERVER = $original_server;
         }
     }
+
+    #[Test]
+    public function fromGlobalsRespectsTrustedProxiesForForwardedIp(): void
+    {
+        $original_server = $_SERVER;
+
+        try {
+            unset($_SERVER['HTTP_TRUE_CLIENT_IP']);
+            $_SERVER['REMOTE_ADDR'] = '10.0.0.1';
+            $_SERVER['HTTP_X_FORWARDED_FOR'] = '1.2.3.4, 203.0.113.9';
+
+            // Without trusted proxies, spoofed X-Forwarded-For is ignored
+            $untrusted_request = $this->factory->fromGlobals();
+            $untrusted_ip = $untrusted_request->getAttribute(IpAddress::class);
+            self::assertInstanceOf(IpAddress::class, $untrusted_ip);
+            self::assertSame('10.0.0.1', (string)$untrusted_ip);
+
+            // With trusted proxy configured, right-most untrusted hop is used
+            $trusted_factory = new RequestFactory(trusted_proxies: ['10.0.0.0/8']);
+            $trusted_request = $trusted_factory->fromGlobals();
+            $trusted_ip = $trusted_request->getAttribute(IpAddress::class);
+            self::assertInstanceOf(IpAddress::class, $trusted_ip);
+            self::assertSame('203.0.113.9', (string)$trusted_ip);
+        } finally {
+            $_SERVER = $original_server;
+        }
+    }
 }

@@ -16,10 +16,18 @@ use Psr\Http\Message\StreamInterface;
 
 class RequestFactory implements RequestFactoryContract
 {
+    /**
+     * @param list<IpAddress|string> $trusted_proxies
+     */
+    public function __construct(
+        private readonly array $trusted_proxies = [],
+    ) {
+    }
+
     public function fromGlobals(): ServerRequestInterface
     {
         return ServerRequestFactory::fromGlobals()
-            ->withAttribute(IpAddress::class, IpAddress::marshall($_SERVER));
+            ->withAttribute(IpAddress::class, IpAddress::marshall($_SERVER, $this->trusted_proxies));
     }
 
     /**

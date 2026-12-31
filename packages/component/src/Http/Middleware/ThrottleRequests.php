@@ -8,6 +8,7 @@ use PhoneBurner\Pinch\Component\Http\Domain\HttpHeader;
 use PhoneBurner\Pinch\Component\Http\Domain\RateLimits;
 use PhoneBurner\Pinch\Component\Http\RateLimiter\RateLimiter;
 use PhoneBurner\Pinch\Component\Http\Response\Exceptional\TooManyRequestsResponse;
+use PhoneBurner\Pinch\Component\IpAddress\IpAddress;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 use Psr\Http\Server\MiddlewareInterface;
@@ -73,8 +74,11 @@ class ThrottleRequests implements MiddlewareInterface
      */
     private function createDefaultRateLimits(ServerRequestInterface $request): RateLimits
     {
-        // Get IP address from request attributes (set by RequestFactory)
-        $client_ip = $request->getAttribute('ip_address') ?? '127.0.0.1';
+        // Get IP address from request attributes (set by RequestFactory),
+        // falling back to REMOTE_ADDR and finally 127.0.0.1.
+        $client_ip = IpAddress::tryFrom($request->getAttribute(IpAddress::class))
+            ?? IpAddress::tryFrom($request->getServerParams()['REMOTE_ADDR'] ?? null)
+            ?? '127.0.0.1';
 
         return new RateLimits(
             id: 'ip:' . $client_ip,

@@ -58,28 +58,34 @@ final class CookieEncrypterTest extends TestCase
     }
 
     #[Test]
-    public function happyPathMismatchKey(): void
+    public function sadPathMismatchKey(): void
     {
         $cookie = new Cookie(self::COOKIE_NAME, self::COOKIE_VALUE);
 
         $seed_key = SharedKey::generate();
         $sut = new CookieEncrypter(new Natrium(new KeyChain($seed_key)));
 
-        $decrypted_value = $sut->decrypt($cookie->name, self::ENCRYPTED_COOKIE);
-
-        self::assertSame(self::ENCRYPTED_COOKIE, $decrypted_value);
+        self::assertNull($sut->decrypt($cookie->name, self::ENCRYPTED_COOKIE));
     }
 
     #[Test]
-    public function happyPathTooShortToDecrypt(): void
+    public function sadPathTooShortToDecrypt(): void
     {
         $cookie = new Cookie('test_cookie_name', Uuid::random()->toString());
 
         $sut = new CookieEncrypter(new Natrium(new KeyChain(SharedKey::generate())));
 
-        $decrypted_value = $sut->decrypt($cookie->name, $cookie->value());
+        self::assertNull($sut->decrypt($cookie->name, $cookie->value()));
+    }
 
-        self::assertSame($cookie->value, $decrypted_value);
+    #[Test]
+    public function sadPathPlaintextForgeryRejected(): void
+    {
+        $seed_key = SharedKey::import(self::KEY);
+        $sut = new CookieEncrypter(new Natrium(new KeyChain($seed_key)));
+
+        self::assertNull($sut->decrypt('auth_role', 'admin'));
+        self::assertNull($sut->decrypt(self::COOKIE_NAME, self::COOKIE_VALUE));
     }
 
     #[Test]
@@ -95,7 +101,20 @@ final class CookieEncrypterTest extends TestCase
     }
 
     #[Test]
-    public function happyPathNotBase64Encoded(): void
+    public function happyPathAllowlistedUnencryptedCookie(): void
+    {
+        $seed_key = SharedKey::import(self::KEY);
+        $sut = new CookieEncrypter(
+            new Natrium(new KeyChain($seed_key)),
+            unencrypted_cookie_names: ['theme_preference'],
+        );
+
+        self::assertSame('dark', $sut->decrypt('theme_preference', 'dark'));
+        self::assertNull($sut->decrypt('other_cookie', 'dark'));
+    }
+
+    #[Test]
+    public function sadPathNotBase64Encoded(): void
     {
         $cookie = new Cookie(self::COOKIE_NAME, <<<EOL
             v4.public.eyJmb28iOjQyLCJiYXIiOiJiYXoiLCJxdXoiOlsicXV4Il19vJDkR3LoXgiOhtHEsk83hgG_tVZJUWaxYGLP32WNx-vW8udavDQ-RY8NS4Gjt7Q5JHz7JBXWE14dAm0ureUgCA.eyJrZXlfaWQiOiJmb29iYXJiYXoifQ
@@ -104,9 +123,7 @@ final class CookieEncrypterTest extends TestCase
         $seed_key = SharedKey::generate();
         $sut = new CookieEncrypter(new Natrium(new KeyChain($seed_key)));
 
-        $decrypted_value = $sut->decrypt($cookie->name, $cookie->value());
-
-        self::assertSame($cookie->value, $decrypted_value);
+        self::assertNull($sut->decrypt($cookie->name, $cookie->value()));
     }
 
     #[Test]
