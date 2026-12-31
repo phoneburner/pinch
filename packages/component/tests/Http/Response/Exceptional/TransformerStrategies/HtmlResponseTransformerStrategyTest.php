@@ -15,6 +15,7 @@ use PhoneBurner\Pinch\Uuid\Uuid;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 use Psr\Http\Message\ServerRequestInterface;
+use Ramsey\Uuid\UuidInterface;
 
 final class HtmlResponseTransformerStrategyTest extends TestCase
 {
@@ -53,5 +54,38 @@ final class HtmlResponseTransformerStrategyTest extends TestCase
         self::assertStringContainsString('<p class="mb-4">The requested resource was not found</p>', $body);
         self::assertStringContainsString('d1dd4364-d933-4cb3-b158-6340ccd35d47', $body);
         self::assertStringContainsString('404', $body);
+    }
+
+    #[Test]
+    public function transformEscapesHtmlInTitleDetailAndLogTrace(): void
+    {
+        $exception = $this->createMock(HttpExceptionResponse::class);
+        $exception->method('getStatusCode')->willReturn(HttpStatus::BAD_REQUEST);
+        $exception->method('getStatusTitle')->willReturn('<script>alert("title")</script>');
+        $exception->method('getStatusDetail')->willReturn('<img src=x onerror=alert(\'detail\')> & "quotes"');
+        $exception->method('getHeaders')->willReturn([]);
+        $exception->method('getAdditional')->willReturn([]);
+
+        $uuid = $this->createMock(UuidInterface::class);
+        $uuid->method('__toString')->willReturn('"><script>alert(1)</script>');
+        $malicious_trace = new LogTrace($uuid);
+
+        $request = $this->createMock(ServerRequestInterface::class);
+
+        $response = $this->strategy->transform($exception, $request, $malicious_trace);
+        $body = (string)$response->getBody();
+
+        self::assertStringNotContainsString('<script>', $body);
+        self::assertStringNotContainsString('<img src=x', $body);
+        self::assertStringContainsString('<title>&lt;script&gt;alert(&quot;title&quot;)&lt;/script&gt;</title>', $body);
+        self::assertStringContainsString('<h1 class="mb-3">&lt;script&gt;alert(&quot;title&quot;)&lt;/script&gt;</h1>', $body);
+        self::assertStringContainsString(
+            '<p class="mb-4">&lt;img src=x onerror=alert(&apos;detail&apos;)&gt; &amp; &quot;quotes&quot;</p>',
+            $body,
+        );
+        self::assertStringContainsString(
+            '<span>Reference: &quot;&gt;&lt;script&gt;alert(1)&lt;/script&gt;</span>',
+            $body,
+        );
     }
 }

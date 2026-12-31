@@ -30,10 +30,14 @@ use Psr\Http\Message\ResponseInterface;
  */
 class HttpMessageSignatureFactory implements HttpMessageSignatureFactoryContract
 {
+    /**
+     * @param list<string> $required_components Additional component names required to be covered during verification
+     */
     public function __construct(
         private readonly Natrium $natrium,
         private readonly KeyChain $key_chain,
         private readonly Clock $clock,
+        private readonly array $required_components = [],
     ) {
     }
 
@@ -239,20 +243,29 @@ class HttpMessageSignatureFactory implements HttpMessageSignatureFactoryContract
                 throw new InvalidHttpMessageSignatureInput('Unsupported signature algorithm: ' . ($algorithm ?? 'none'));
             }
 
-            // Validate timestamp if present (optional)
+            $current_time = $this->clock->now()->getTimestamp();
+
+            // Require created timestamp and allow 5 minute clock skew
             $created = $signature_input->created();
-            if ($created !== null) {
-                $current_time = $this->clock->now()->getTimestamp();
-                // Allow 5 minute clock skew
-                if ($created > $current_time + 300 || $created < $current_time - 300) {
-                    return false; // Signature timestamp out of acceptable range
-                }
+            if ($created === null || $created > $current_time + 300 || $created < $current_time - 300) {
+                return false; // Signature timestamp missing or out of acceptable range
+            }
+
+            // Enforce expires timestamp if present
+            $expires = $signature_input->expires();
+            if ($expires !== null && ($expires < $current_time || $expires < $created)) {
+                return false; // Signature has expired
             }
 
             // Build signature components from current message
             $content = (string)$message->getBody();
             if ($message->getBody()->isSeekable()) {
                 $message->getBody()->rewind();
+            }
+
+            // Enforce required covered components so signatures cannot omit critical message metadata or body
+            if (! $this->hasRequiredCoveredComponents($message, $signature_input->coveredComponents(), $content)) {
+                return false;
             }
 
             $message_components = $this->extractMessageComponents($message, $signature_input->coveredComponents(), $content);
@@ -272,5 +285,37 @@ class HttpMessageSignatureFactory implements HttpMessageSignatureFactoryContract
             // Invalid signature format or parameters
             return false;
         }
+    }
+
+    /**
+     * @param array<string> $covered_components
+     */
+    private function hasRequiredCoveredComponents(
+        MessageInterface $message,
+        array $covered_components,
+        string $content,
+    ): bool {
+        $normalized_covered = \array_map(\strtolower(...), $covered_components);
+
+        $required = [];
+        if ($message instanceof RequestInterface) {
+            $required[] = '@method';
+            $required[] = '@target-uri';
+        } elseif ($message instanceof ResponseInterface) {
+            $required[] = '@status';
+        }
+
+        if ($content !== '' || $message->hasHeader(HttpHeader::CONTENT_DIGEST)) {
+            $required[] = 'content-digest';
+        }
+
+        foreach ($this->required_components as $component) {
+            $required[] = \strtolower($component);
+        }
+
+        return \array_all(
+            $required,
+            static fn(string $required_component): bool => \in_array($required_component, $normalized_covered, true),
+        );
     }
 }

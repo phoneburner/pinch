@@ -46,13 +46,16 @@ ARG PINCH_GIT_COMMIT="undefined"
 ENV PINCH_GIT_COMMIT=${PINCH_GIT_COMMIT}
 RUN --mount=type=cache,mode=0777,uid=$USER_UID,gid=$USER_GID,target=/app/build/composer \
     --mount=type=secret,id=GITHUB_TOKEN,env=GITHUB_TOKEN,required=false <<-EOF
-    set -eux
+    set -eu
     mkdir -p /app/storage
     find /app/storage -type d -exec chmod 0777 {} \;
     find /app/storage -type f -exec chmod 0666 {} \;
-    [ -n "${GITHUB_TOKEN}" ] && composer config --global github-oauth.github.com ${GITHUB_TOKEN}
-    export PINCH_APP_KEY=$(head -c 32 /dev/urandom | base64) # temporary key for build
-    composer install --classmap-authoritative --no-dev
+    export PINCH_APP_KEY="$(head -c 32 /dev/urandom | base64)" # temporary key for build
+    if [ -n "${GITHUB_TOKEN:-}" ]; then
+        COMPOSER_AUTH="{\"github-oauth\":{\"github.com\":\"${GITHUB_TOKEN}\"}}" composer install --classmap-authoritative --no-dev
+    else
+        composer install --classmap-authoritative --no-dev
+    fi
     composer audit # Fail the build if vulnerabilities are found (can be adjusted with --ignore-severity option)
     pinch orm:generate-proxies
     pinch routing:cache
@@ -60,9 +63,8 @@ RUN --mount=type=cache,mode=0777,uid=$USER_UID,gid=$USER_GID,target=/app/build/c
     # Set the application version in the welcome view
     sed -i "s/v.0.0.0/v.0.0.0-${PINCH_GIT_COMMIT:0:9}/" "/app/resources/views/welcome.html"
 
-    # Remove the storage cache and auth.json file to avoid baking the them into the build
-    rm -f /app/storage/bootstrap/config.cache.php
-    rm -f /app/build/composer/auth.json
+    # Remove the storage cache and any composer auth.json file to avoid baking them into the build
+    rm -f /app/storage/bootstrap/config.cache.php /home/dev/.composer/auth.json /app/build/composer/auth.json
 EOF
 
 FROM redocly/cli AS production-redocly

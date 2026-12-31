@@ -9,17 +9,24 @@ use GuzzleHttp\Psr7\Request;
 use GuzzleHttp\Psr7\Response;
 use GuzzleHttp\Psr7\Stream;
 use GuzzleHttp\Psr7\Utils;
+use PhoneBurner\Pinch\Component\Cryptography\Hash\Hash;
+use PhoneBurner\Pinch\Component\Cryptography\Hash\HashAlgorithm;
 use PhoneBurner\Pinch\Component\Cryptography\KeyManagement\KeyChain;
 use PhoneBurner\Pinch\Component\Cryptography\Natrium;
 use PhoneBurner\Pinch\Component\Cryptography\Symmetric\SharedKey;
 use PhoneBurner\Pinch\Component\Http\Domain\HttpHeader;
+use PhoneBurner\Pinch\Framework\Http\MessageSignature\Rfc9421\HttpMessageSignatureBase;
+use PhoneBurner\Pinch\Framework\Http\MessageSignature\Rfc9421\HttpMessageSignatureComponents;
 use PhoneBurner\Pinch\Framework\Http\MessageSignature\Rfc9421\HttpMessageSignatureFactory;
+use PhoneBurner\Pinch\Framework\Http\MessageSignature\Rfc9421\HttpMessageSignatureInput;
+use PhoneBurner\Pinch\String\Encoding\Encoding;
 use PhoneBurner\Pinch\Time\Clock\Clock;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
+use Psr\Http\Message\MessageInterface;
 use Psr\Http\Message\RequestInterface;
 use Psr\Http\Message\ResponseInterface;
 
@@ -27,6 +34,8 @@ use Psr\Http\Message\ResponseInterface;
 final class HttpMessageSignatureFactoryTest extends TestCase
 {
     private Clock&MockObject $clock;
+    private Natrium $natrium;
+    private KeyChain $key_chain;
     private HttpMessageSignatureFactory $factory;
     private string $test_key_id;
 
@@ -34,18 +43,18 @@ final class HttpMessageSignatureFactoryTest extends TestCase
     {
         // Create a test app key for consistent key generation
         $app_key = SharedKey::generate();
-        $key_chain = new KeyChain($app_key);
-        $natrium = new Natrium($key_chain);
+        $this->key_chain = new KeyChain($app_key);
+        $this->natrium = new Natrium($this->key_chain);
 
         // Generate key ID as SHA-256 hash of public key for consistent test data
-        $public_key = $key_chain->signature()->public();
+        $public_key = $this->key_chain->signature()->public();
         $key_hash = \hash('sha256', $public_key->bytes(), binary: true);
         $this->test_key_id = \bin2hex($key_hash);
 
         $this->clock = $this->createMock(Clock::class);
         $this->factory = new HttpMessageSignatureFactory(
-            $natrium,
-            $key_chain,
+            $this->natrium,
+            $this->key_chain,
             $this->clock,
         );
     }
@@ -762,5 +771,230 @@ final class HttpMessageSignatureFactoryTest extends TestCase
         $time_ratio = $invalid_time > 0 ? $valid_time / $invalid_time : 1.0;
         self::assertGreaterThan(0.1, $time_ratio, 'Verification times should be comparable for timing safety');
         self::assertLessThan(10.0, $time_ratio, 'Verification times should be comparable for timing safety');
+    }
+
+    #[Test]
+    public function verifyMessageWithMissingCreatedReturnsFalse(): void
+    {
+        $timestamp = 1618884473;
+        $this->clock->method('now')->willReturn(CarbonImmutable::createFromTimestamp($timestamp));
+
+        $body = '{"test":"data"}';
+        $request = new Request('POST', 'https://example.com/webhook', [], $body);
+        $signed = $this->signCustom(
+            $request,
+            [
+                '@method' => 'POST',
+                '@target-uri' => 'https://example.com/webhook',
+                'content-digest' => $this->digestFor($body),
+            ],
+            [
+                'alg' => 'ed25519',
+                'keyid' => $this->test_key_id,
+            ],
+        );
+
+        self::assertFalse($this->factory->verify($signed));
+    }
+
+    #[Test]
+    public function verifyMessageWithExpiredSignatureReturnsFalse(): void
+    {
+        $current_time = 1618884473;
+        $this->clock->method('now')->willReturn(CarbonImmutable::createFromTimestamp($current_time));
+
+        $body = '{"test":"data"}';
+        $request = new Request('POST', 'https://example.com/webhook', [], $body);
+        $signed = $this->signCustom(
+            $request,
+            [
+                '@method' => 'POST',
+                '@target-uri' => 'https://example.com/webhook',
+                'content-digest' => $this->digestFor($body),
+            ],
+            [
+                'created' => $current_time - 60,
+                'expires' => $current_time - 1,
+                'alg' => 'ed25519',
+                'keyid' => $this->test_key_id,
+            ],
+        );
+
+        self::assertFalse($this->factory->verify($signed));
+    }
+
+    #[Test]
+    public function verifyMessageWithValidUnexpiredSignatureReturnsTrue(): void
+    {
+        $current_time = 1618884473;
+        $this->clock->method('now')->willReturn(CarbonImmutable::createFromTimestamp($current_time));
+
+        $body = '{"test":"data"}';
+        $request = new Request('POST', 'https://example.com/webhook', [], $body);
+        $signed = $this->signCustom(
+            $request,
+            [
+                '@method' => 'POST',
+                '@target-uri' => 'https://example.com/webhook',
+                'content-digest' => $this->digestFor($body),
+            ],
+            [
+                'created' => $current_time - 30,
+                'expires' => $current_time + 60,
+                'alg' => 'ed25519',
+                'keyid' => $this->test_key_id,
+            ],
+        );
+
+        self::assertTrue($this->factory->verify($signed));
+    }
+
+    #[Test]
+    public function verifyRequestMissingMethodCoverageReturnsFalse(): void
+    {
+        $current_time = 1618884473;
+        $this->clock->method('now')->willReturn(CarbonImmutable::createFromTimestamp($current_time));
+
+        $body = '{"test":"data"}';
+        $request = new Request('POST', 'https://example.com/webhook', [], $body);
+        $signed = $this->signCustom(
+            $request,
+            [
+                '@target-uri' => 'https://example.com/webhook',
+                'content-digest' => $this->digestFor($body),
+            ],
+            [
+                'created' => $current_time,
+                'alg' => 'ed25519',
+                'keyid' => $this->test_key_id,
+            ],
+        );
+
+        self::assertFalse($this->factory->verify($signed));
+    }
+
+    #[Test]
+    public function verifyRequestMissingTargetUriCoverageReturnsFalse(): void
+    {
+        $current_time = 1618884473;
+        $this->clock->method('now')->willReturn(CarbonImmutable::createFromTimestamp($current_time));
+
+        $body = '{"test":"data"}';
+        $request = new Request('POST', 'https://example.com/webhook', [], $body);
+        $signed = $this->signCustom(
+            $request,
+            [
+                '@method' => 'POST',
+                'content-digest' => $this->digestFor($body),
+            ],
+            [
+                'created' => $current_time,
+                'alg' => 'ed25519',
+                'keyid' => $this->test_key_id,
+            ],
+        );
+
+        self::assertFalse($this->factory->verify($signed));
+    }
+
+    #[Test]
+    public function verifyRequestWithBodyMissingContentDigestCoverageReturnsFalse(): void
+    {
+        $current_time = 1618884473;
+        $this->clock->method('now')->willReturn(CarbonImmutable::createFromTimestamp($current_time));
+
+        $request = new Request('POST', 'https://example.com/webhook', [], '{"amount":1000}');
+        $signed = $this->signCustom(
+            $request,
+            [
+                '@method' => 'POST',
+                '@target-uri' => 'https://example.com/webhook',
+            ],
+            [
+                'created' => $current_time,
+                'alg' => 'ed25519',
+                'keyid' => $this->test_key_id,
+            ],
+        );
+
+        self::assertFalse($this->factory->verify($signed));
+    }
+
+    #[Test]
+    public function verifyResponseRequiresStatusCoverageAndAcceptsValidSignedResponse(): void
+    {
+        $current_time = 1618884473;
+        $this->clock->method('now')->willReturn(CarbonImmutable::createFromTimestamp($current_time));
+
+        $body = '{"ok":true}';
+        $response = new Response(200, [], $body);
+
+        $signed_valid = $this->factory->sign($response);
+        self::assertTrue($this->factory->verify($signed_valid));
+
+        $signed_missing_status = $this->signCustom(
+            $response,
+            [
+                'content-digest' => $this->digestFor($body),
+            ],
+            [
+                'created' => $current_time,
+                'alg' => 'ed25519',
+                'keyid' => $this->test_key_id,
+            ],
+        );
+
+        self::assertFalse($this->factory->verify($signed_missing_status));
+    }
+
+    #[Test]
+    public function verifyEnforcesConfiguredRequiredComponents(): void
+    {
+        $current_time = 1618884473;
+        $this->clock->method('now')->willReturn(CarbonImmutable::createFromTimestamp($current_time));
+
+        $strict_factory = new HttpMessageSignatureFactory(
+            $this->natrium,
+            $this->key_chain,
+            $this->clock,
+            required_components: [HttpHeader::IDEMPOTENCY_KEY],
+        );
+
+        $request_without_key = new Request('POST', 'https://example.com/webhook', [], '{"ok":true}');
+        $signed_without_key = $strict_factory->sign($request_without_key);
+        self::assertFalse($strict_factory->verify($signed_without_key));
+
+        $request_with_key = new Request(
+            'POST',
+            'https://example.com/webhook',
+            [HttpHeader::IDEMPOTENCY_KEY => 'idem-123'],
+            '{"ok":true}',
+        );
+        $signed_with_key = $strict_factory->sign($request_with_key);
+        self::assertTrue($strict_factory->verify($signed_with_key));
+    }
+
+    /**
+     * @param array<string, string> $components
+     * @param array<string, string|int> $parameters
+     */
+    private function signCustom(
+        MessageInterface $message,
+        array $components,
+        array $parameters,
+    ): MessageInterface {
+        $signature_input = new HttpMessageSignatureInput('sig1', \array_keys($components), $parameters);
+        $signature_components = HttpMessageSignatureComponents::fromArray($components);
+        $signature_base = HttpMessageSignatureBase::fromComponents($signature_input, $signature_components);
+        $signature = $this->natrium->signWithSecretKey($signature_base->toBytes());
+
+        return $message
+            ->withHeader(HttpHeader::SIGNATURE_INPUT, $signature_input->toString())
+            ->withHeader(HttpHeader::SIGNATURE, \sprintf('sig1=:%s:', $signature->export(Encoding::Base64)));
+    }
+
+    private function digestFor(string $content): string
+    {
+        return \sprintf('sha-512=:%s:', Hash::string($content, HashAlgorithm::SHA512)->digest(Encoding::Base64));
     }
 }

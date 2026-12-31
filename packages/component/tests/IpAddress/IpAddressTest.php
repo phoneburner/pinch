@@ -18,12 +18,13 @@ final class IpAddressTest extends TestCase
 {
     #[DataProvider('provideValidAddresses')]
     #[Test]
-    public function marshallReturnsValueFromTrueIp(IpAddressTestStruct $address): void
+    public function marshallReturnsValueFromTrueIpWhenBehindTrustedProxy(IpAddressTestStruct $address): void
     {
         $data = [
+            'REMOTE_ADDR' => '127.0.0.1',
             'HTTP_TRUE_CLIENT_IP' => $address->value,
         ];
-        $sut = IpAddress::marshall($data);
+        $sut = IpAddress::marshall($data, ['127.0.0.1']);
         self::assertSame($address->value, (string)$sut);
         self::assertSame($address->value, $sut?->value);
         self::assertSame($address->type, $sut->type);
@@ -34,12 +35,13 @@ final class IpAddressTest extends TestCase
 
     #[DataProvider('provideValidAddresses')]
     #[Test]
-    public function marshallReturnsValueFromForwardedId(IpAddressTestStruct $address): void
+    public function marshallReturnsValueFromForwardedIdWhenBehindTrustedProxy(IpAddressTestStruct $address): void
     {
         $data = [
-            'HTTP_TRUE_CLIENT_IP' => $address->value . ', 127.0.0.1',
+            'REMOTE_ADDR' => '127.0.0.1',
+            'HTTP_X_FORWARDED_FOR' => $address->value . ', 127.0.0.1',
         ];
-        $sut = IpAddress::marshall($data);
+        $sut = IpAddress::marshall($data, ['127.0.0.1']);
         self::assertSame($address->value, (string)$sut);
         self::assertSame($address->value, $sut?->value);
         self::assertSame($address->type, $sut->type);
@@ -65,10 +67,72 @@ final class IpAddressTest extends TestCase
     }
 
     #[Test]
+    public function marshallIgnoresForwardedHeadersWithoutTrustedProxies(): void
+    {
+        $data = [
+            'REMOTE_ADDR' => '203.0.113.50',
+            'HTTP_TRUE_CLIENT_IP' => '1.2.3.4',
+            'HTTP_X_FORWARDED_FOR' => '5.6.7.8, 9.10.11.12',
+        ];
+
+        $sut = IpAddress::marshall($data);
+        self::assertSame('203.0.113.50', $sut?->value);
+    }
+
+    #[Test]
+    public function marshallIgnoresForwardedHeadersWhenRemoteAddrIsUntrusted(): void
+    {
+        $data = [
+            'REMOTE_ADDR' => '198.51.100.10',
+            'HTTP_TRUE_CLIENT_IP' => '1.2.3.4',
+            'HTTP_X_FORWARDED_FOR' => '5.6.7.8',
+        ];
+
+        $sut = IpAddress::marshall($data, ['10.0.0.0/8', '127.0.0.1']);
+        self::assertSame('198.51.100.10', $sut?->value);
+    }
+
+    #[Test]
+    public function marshallResolvesRightMostUntrustedHopFromXForwardedFor(): void
+    {
+        $data = [
+            'REMOTE_ADDR' => '10.0.0.1',
+            'HTTP_X_FORWARDED_FOR' => '9.9.9.9, 203.0.113.42, 10.0.0.2',
+        ];
+
+        $sut = IpAddress::marshall($data, ['10.0.0.0/8']);
+        self::assertSame('203.0.113.42', $sut?->value);
+    }
+
+    #[Test]
+    public function marshallSupportsIpv6CidrTrustedProxies(): void
+    {
+        $data = [
+            'REMOTE_ADDR' => 'fd12:3456:789a::1',
+            'HTTP_X_FORWARDED_FOR' => '2001:db8::99, fd12:3456:789a::2',
+        ];
+
+        $sut = IpAddress::marshall($data, ['fd00::/8']);
+        self::assertSame('2001:db8::99', $sut?->value);
+    }
+
+    #[Test]
+    public function marshallFallsBackToRemoteAddrWhenForwardedHeaderInvalid(): void
+    {
+        $data = [
+            'REMOTE_ADDR' => '10.0.0.1',
+            'HTTP_X_FORWARDED_FOR' => 'not-an-ip',
+        ];
+
+        $sut = IpAddress::marshall($data, ['10.0.0.0/8']);
+        self::assertSame('10.0.0.1', $sut?->value);
+    }
+
+    #[Test]
     public function marshallReturnsNullOnSadPath(): void
     {
-        $sut = IpAddress::marshall([]);
-        self::assertNull($sut);
+        self::assertNull(IpAddress::marshall([]));
+        self::assertNull(IpAddress::marshall(['HTTP_X_FORWARDED_FOR' => '1.2.3.4'], ['10.0.0.0/8']));
     }
 
     #[DataProvider('provideValidAddresses')]

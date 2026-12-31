@@ -11,6 +11,7 @@ use PhoneBurner\Pinch\Component\Http\Middleware\ThrottleRequests;
 use PhoneBurner\Pinch\Component\Http\RateLimiter\RateLimiter;
 use PhoneBurner\Pinch\Component\Http\RateLimiter\RateLimitResult;
 use PhoneBurner\Pinch\Component\Http\Response\Exceptional\TooManyRequestsResponse;
+use PhoneBurner\Pinch\Component\IpAddress\IpAddress;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
@@ -73,12 +74,12 @@ final class ThrottleRequestsTest extends TestCase
     {
         $this->request->expects($this->exactly(2))
             ->method('getAttribute')
-            ->willReturnCallback(function ($key): string|null {
+            ->willReturnCallback(static function (string $key): IpAddress|null {
                 if ($key === RateLimits::class) {
                     return null;
                 }
-                if ($key === 'ip_address') {
-                    return '192.168.1.1';
+                if ($key === IpAddress::class) {
+                    return IpAddress::make('192.168.1.1');
                 }
                 return null;
             });
@@ -92,10 +93,47 @@ final class ThrottleRequestsTest extends TestCase
 
         $this->rate_limiter->expects($this->once())
             ->method('throttle')
-            ->willReturnCallback(function (RateLimits $limits) use ($result): RateLimitResult {
+            ->willReturnCallback(static function (RateLimits $limits) use ($result): RateLimitResult {
                 self::assertSame('ip:192.168.1.1', $limits->id);
                 self::assertSame(10, $limits->per_second);
                 self::assertSame(60, $limits->per_minute);
+                return $result;
+            });
+
+        $this->handler->expects($this->once())
+            ->method('handle')
+            ->willReturn($this->response);
+
+        $this->response->expects($this->exactly(2))
+            ->method('withHeader')
+            ->willReturnSelf();
+
+        $middleware = new ThrottleRequests($this->rate_limiter);
+        $middleware->process($this->request, $this->handler);
+    }
+
+    #[Test]
+    public function processFallsBackToRemoteAddrWhenIpAddressAttributeMissing(): void
+    {
+        $this->request->expects($this->exactly(2))
+            ->method('getAttribute')
+            ->willReturn(null);
+
+        $this->request->expects($this->once())
+            ->method('getServerParams')
+            ->willReturn(['REMOTE_ADDR' => '203.0.113.7']);
+
+        $result = RateLimitResult::allowed(
+            remaining_per_second: 9,
+            remaining_per_minute: 59,
+            reset_time: new DateTimeImmutable('+1 minute'),
+            rate_limits: new RateLimits(id: 'ip:203.0.113.7', per_second: 10, per_minute: 60),
+        );
+
+        $this->rate_limiter->expects($this->once())
+            ->method('throttle')
+            ->willReturnCallback(static function (RateLimits $limits) use ($result): RateLimitResult {
+                self::assertSame('ip:203.0.113.7', $limits->id);
                 return $result;
             });
 
@@ -116,9 +154,11 @@ final class ThrottleRequestsTest extends TestCase
     {
         $this->request->expects($this->exactly(2))
             ->method('getAttribute')
-            ->willReturnCallback(function ($key): null {
-                return null;
-            });
+            ->willReturn(null);
+
+        $this->request->expects($this->once())
+            ->method('getServerParams')
+            ->willReturn([]);
 
         $result = RateLimitResult::allowed(
             remaining_per_second: 9,
@@ -129,7 +169,7 @@ final class ThrottleRequestsTest extends TestCase
 
         $this->rate_limiter->expects($this->once())
             ->method('throttle')
-            ->willReturnCallback(function (RateLimits $limits) use ($result): RateLimitResult {
+            ->willReturnCallback(static function (RateLimits $limits) use ($result): RateLimitResult {
                 self::assertSame('ip:127.0.0.1', $limits->id);
                 return $result;
             });
@@ -215,12 +255,12 @@ final class ThrottleRequestsTest extends TestCase
     {
         $this->request->expects($this->exactly(2))
             ->method('getAttribute')
-            ->willReturnCallback(function ($key): string|null {
+            ->willReturnCallback(static function (string $key): IpAddress|null {
                 if ($key === RateLimits::class) {
                     return null;
                 }
-                if ($key === 'ip_address') {
-                    return '1.2.3.4';
+                if ($key === IpAddress::class) {
+                    return IpAddress::make('1.2.3.4');
                 }
                 return null;
             });
@@ -234,7 +274,8 @@ final class ThrottleRequestsTest extends TestCase
 
         $this->rate_limiter->expects($this->once())
             ->method('throttle')
-            ->willReturnCallback(function (RateLimits $limits) use ($result): RateLimitResult {
+            ->willReturnCallback(static function (RateLimits $limits) use ($result): RateLimitResult {
+                self::assertSame('ip:1.2.3.4', $limits->id);
                 self::assertSame(5, $limits->per_second);
                 self::assertSame(30, $limits->per_minute);
                 return $result;
