@@ -181,7 +181,8 @@ final class IpAddress implements \Stringable
 
         $remaining_bits = $prefix_length % 8;
         if ($remaining_bits > 0) {
-            $mask = (0xFF << (8 - $remaining_bits)) & 0xFF;
+            $shift = 8 - $remaining_bits;
+            $mask = 0xFF << $shift & 0xFF;
             if ((\ord($ip_bin[$full_bytes]) & $mask) !== (\ord($subnet_bin[$full_bytes]) & $mask)) {
                 return false;
             }
