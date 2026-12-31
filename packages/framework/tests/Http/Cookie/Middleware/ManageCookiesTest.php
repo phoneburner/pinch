@@ -33,7 +33,8 @@ final class ManageCookiesTest extends TestCase
         $cookie_jar = new CookieJar();
         $middleware = new ManageCookies($cookie_jar, $encrypter, new StaticClock());
 
-        $encrypted_auth = $encrypter->encrypt(new Cookie('auth_token', 'secret-user-42', encrypt: true));
+        $auth_value = '31b85f9d-5901-45e0-b798-05d101383c58';
+        $encrypted_auth = $encrypter->encrypt(new Cookie('auth_token', $auth_value, encrypt: true));
 
         $request = new RequestFactory()->createServerRequest(
             HttpMethod::Get,
@@ -62,7 +63,7 @@ final class ManageCookiesTest extends TestCase
         $response = $middleware->process($request, $handler);
 
         self::assertSame([
-            'auth_token' => 'secret-user-42',
+            'auth_token' => $auth_value,
             'theme' => 'dark',
             SessionManager::SESSION_ID_COOKIE_NAME => 'raw-session-id-value',
         ], $handler->captured_cookies);
