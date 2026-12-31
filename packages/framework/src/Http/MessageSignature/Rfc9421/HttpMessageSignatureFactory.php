@@ -313,12 +313,9 @@ class HttpMessageSignatureFactory implements HttpMessageSignatureFactoryContract
             $required[] = \strtolower($component);
         }
 
-        foreach ($required as $required_component) {
-            if (! \in_array($required_component, $normalized_covered, true)) {
-                return false;
-            }
-        }
-
-        return true;
+        return \array_all(
+            $required,
+            static fn(string $required_component): bool => \in_array($required_component, $normalized_covered, true),
+        );
     }
 }

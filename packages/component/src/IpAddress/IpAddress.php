@@ -132,13 +132,10 @@ final class IpAddress implements \Stringable
      */
     private static function isTrustedProxy(self $ip, array $trusted_proxies): bool
     {
-        foreach ($trusted_proxies as $proxy) {
-            if (self::matchesTrustedProxy($ip, (string)$proxy)) {
-                return true;
-            }
-        }
-
-        return false;
+        return \array_any(
+            $trusted_proxies,
+            static fn(self|string $proxy): bool => self::matchesTrustedProxy($ip, (string)$proxy),
+        );
     }
 
     private static function matchesTrustedProxy(self $ip, string $trusted_proxy): bool
